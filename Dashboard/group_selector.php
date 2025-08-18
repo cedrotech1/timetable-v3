@@ -31,7 +31,7 @@ $userSchoolId = $school['school'];
     font-size: 0.85rem;
     position: relative;
     padding-top: 1.6rem;
-    max-width: 450px; /* optional max width for compactness */
+    max-width: 450px;
   }
   #selectedGroupsList .card-body {
     display: flex;
@@ -67,24 +67,40 @@ $userSchoolId = $school['school'];
     user-select: none;
   }
 
-  /* Compact the selects and group list container when visible */
   #selectorsContainer > div.mb-3, #groupsSection {
     transition: max-height 0.3s ease, opacity 0.3s ease;
   }
 
   #addGroupBtn {
     margin-top: 10px;
-    display: none; /* hidden initially */
+    display: none;
+  }
+  
+  .selection-path {
+    margin-bottom: 15px;
+  }
+  .selection-path .btn {
+    margin-right: 10px;
+  }
+  .selection-path .btn.active {
+    background-color: #0d6efd;
+    border-color: #0d6efd;
   }
 </style>
 </head>
 <body>
 
 <div class="container">
-  <h2 class="mb-4">Select Department Programs</h2>
+  <h2 class="mb-4">Select Groups</h2>
+
+  <div class="selection-path">
+    <p class="fw-semibold">Select by:</p>
+    <button id="byDepartmentBtn" class="btn btn-outline-primary active">Department</button>
+    <button id="byProgramBtn" class="btn btn-outline-primary">Program</button>
+  </div>
 
   <div id="selectorsContainer">
-    <div class="mb-3">
+    <div id="departmentSection" class="mb-3">
       <label for="departmentSelect" class="form-label fw-semibold">Department</label>
       <select id="departmentSelect" class="form-select">
         <option value="">-- Select Department --</option>
@@ -121,11 +137,13 @@ $userSchoolId = $school['school'];
 <script>
 $(function() {
   const STUDENTS_PER_GROUP = 20;
-  const userSchoolId = <?= json_encode($userSchoolId) ?>; // user school ID from PHP session
+  const userSchoolId = <?= json_encode($userSchoolId) ?>;
   let departments = [];
+  let programs = [];
   let selectedDepartment = null;
   let selectedProgram = null;
   let selectedIntake = null;
+  let currentSelectionPath = 'department'; // 'department' or 'program'
 
   // Load persisted groups or empty array
   let selectedGroups = JSON.parse(localStorage.getItem('selectedGroups')) || [];
@@ -137,37 +155,63 @@ $(function() {
 
   // Update total students count
   function updateStudentCount() {
-    const total = selectedGroups.length * STUDENTS_PER_GROUP;
+    const total = selectedGroups.reduce((sum, group) => sum + (group.size || STUDENTS_PER_GROUP), 0);
     $('#totalStudents').text(`Total students in selected groups: ${total}`);
   }
 
   // Show/hide selects & groups based on selectedGroups
   function updateSelectorsVisibility() {
     if(selectedGroups.length > 0) {
-      // Hide selects + groups list
       $('#selectorsContainer').hide();
       $('#addGroupBtn').show();
     } else {
-      // Show selects + groups list
       $('#selectorsContainer').show();
       $('#addGroupBtn').hide();
     }
+  }
+
+  // Reset all selectors
+  function resetSelectors() {
+    if (currentSelectionPath === 'department') {
+      $('#departmentSection').removeClass('d-none');
+      $('#programSection, #intakeSection, #groupsSection').addClass('d-none');
+      $('#programSelect, #intakeSelect').val('');
+      $('#groupsList').empty();
+    } else {
+      $('#departmentSection').addClass('d-none');
+      $('#programSection').removeClass('d-none');
+      $('#intakeSection, #groupsSection').addClass('d-none');
+      $('#intakeSelect').val('');
+      $('#groupsList').empty();
+    }
+    selectedDepartment = null;
+    selectedProgram = null;
+    selectedIntake = null;
   }
 
   // Render departments dropdown
   function renderDepartments() {
     const $sel = $('#departmentSelect').empty().append('<option value="">-- Select Department --</option>');
     departments.forEach(d => {
-      $sel.append(`<option value="${d.id}">${d.name} (${d.collegeName} - ${d.schoolName})</option>`);
+      $sel.append(`<option value="${d.id}">${d.name}</option>`);
     });
   }
 
   // Render programs dropdown
   function renderPrograms() {
-    if (!selectedDepartment || !selectedDepartment.programs?.length) return $('#programSection').addClass('d-none');
     const $sel = $('#programSelect').empty().append('<option value="">-- Select Program --</option>');
-    selectedDepartment.programs.forEach(p => {
-      $sel.append(`<option value="${p.id}">${p.name}</option>`);
+    
+    let filteredPrograms = programs;
+    if (currentSelectionPath === 'department' && selectedDepartment) {
+      // Show only programs for selected department
+      filteredPrograms = programs.filter(p => p.department_id == selectedDepartment.id);
+    } else if (currentSelectionPath === 'program') {
+      // Show all programs for the user's school
+      filteredPrograms = programs.filter(p => p.school_id == userSchoolId);
+    }
+    
+    filteredPrograms.forEach(p => {
+      $sel.append(`<option value="${p.id}">${p.name}${p.code ? ' (' + p.code + ')' : ''}</option>`);
     });
     $('#programSection').removeClass('d-none');
   }
@@ -182,7 +226,7 @@ $(function() {
     $('#intakeSection').removeClass('d-none');
   }
 
-  // Render groups list with checkboxes; checked if selected
+  // Render groups list with checkboxes
   function renderGroups() {
     if (!selectedIntake || !selectedIntake.groups?.length) return $('#groupsSection').addClass('d-none');
 
@@ -192,7 +236,7 @@ $(function() {
       const li = $(`
         <li class="list-group-item d-flex align-items-center">
           <input class="form-check-input me-2" type="checkbox" id="grp${group.id}" value="${group.id}" ${isChecked ? 'checked' : ''}>
-          <label class="form-check-label flex-grow-1" for="grp${group.id}">${group.name}</label>
+          <label class="form-check-label flex-grow-1" for="grp${group.id}">${group.name} (${group.size || STUDENTS_PER_GROUP} students)</label>
         </li>
       `);
       $list.append(li);
@@ -211,11 +255,11 @@ $(function() {
               <div class="group-info">
                 <div class="fw-semibold">${group.name}</div>
                 <div class="group-meta">
-                  Dept: ${group.collegeName} - ${group.schoolName} | 
-                  Program: ${group.programName} | 
+                  ${group.departmentName ? 'Dept: ' + group.departmentName + ' | ' : ''}
+                  Program: ${group.programName}${group.programCode ? ' (' + group.programCode + ')' : ''} | 
                   Intake: ${group.intakeYear} / ${group.intakeMonth}
                 </div>
-                <div class="text-muted">Size: ${STUDENTS_PER_GROUP} students</div>
+                <div class="text-muted">Size: ${group.size || STUDENTS_PER_GROUP} students</div>
               </div>
               <button type="button" class="btn btn-sm btn-danger remove-btn" data-id="${group.id}" title="Remove group">&times;</button>
             </div>
@@ -234,11 +278,12 @@ $(function() {
       selectedGroups.push({
         id: group.id,
         name: group.name,
+        size: group.size,
         programName: program.name,
+        programCode: program.code,
         intakeYear: intake.year,
         intakeMonth: intake.month,
-        collegeName: department.collegeName,
-        schoolName: department.schoolName,
+        departmentName: department ? department.name : null,
       });
       saveSelectedGroups();
     }
@@ -255,9 +300,9 @@ $(function() {
     return departments.find(d => d.id == id);
   }
 
-  // Find program by id inside department
-  function findProgramById(dep, progId) {
-    return dep?.programs?.find(p => p.id == progId);
+  // Find program by id
+  function findProgramById(progId) {
+    return programs.find(p => p.id == progId);
   }
 
   // Find intake by id inside program
@@ -265,38 +310,50 @@ $(function() {
     return prog?.intakes?.find(i => i.id == intakeId);
   }
 
-  // Initial AJAX load of departments filtered by userSchoolId
+  // Load organization structure
   function loadOrganizationStructure() {
     $.ajax({
-      url: 'http://localhost/timetable/Dashboard/get_organization_structure.php',
+      url: 'get_organization_structure.php',
       method: 'GET',
       dataType: 'json',
       success: function(response) {
         if (response.success && response.data?.length) {
           departments = [];
-          response.data.forEach(org => {
-            (org.colleges || []).forEach(college => {
+          programs = [];
+          
+          response.data.forEach(campus => {
+            (campus.colleges || []).forEach(college => {
               (college.schools || []).forEach(school => {
-                // FILTER by userSchoolId here:
-                if(userSchoolId && school.id != userSchoolId) {
-                  return; // skip this school
-                }
+                // Filter by user's school
+                if(userSchoolId && school.id != userSchoolId) return;
+                
+                // Collect departments for this school
                 (school.departments || []).forEach(dep => {
-                  dep.programs = dep.programs || [];
                   departments.push({
-                    ...dep,
-                    collegeName: college.name || '',
-                    schoolName: school.name || '',
-                    schoolId: school.id || null
+                    id: dep.id,
+                    name: dep.name,
+                    schoolId: school.id
+                  });
+                });
+
+                // Collect all programs for this school (both department and non-department)
+                (school.all_programs || []).forEach(prog => {
+                  programs.push({
+                    id: prog.id,
+                    name: prog.name,
+                    code: prog.code,
+                    department_id: prog.department_id,
+                    school_id: school.id
                   });
                 });
               });
             });
           });
+
           renderDepartments();
           renderSelectedGroups();
         } else {
-          alert('No departments found.');
+          alert('No data found for your school.');
         }
       },
       error: function() {
@@ -305,7 +362,72 @@ $(function() {
     });
   }
 
+  // Load intakes for a program
+  function loadIntakes(programId) {
+    $.ajax({
+      url: 'get_organization_structure.php',
+      method: 'GET',
+      data: { program_id: programId },
+      dataType: 'json',
+      success: function(response) {
+        if (response.success && response.intakes?.length) {
+          if (!selectedProgram) selectedProgram = {};
+          selectedProgram.intakes = response.intakes;
+          renderIntakes();
+        } else {
+          alert('No intakes found for this program.');
+          $('#intakeSection').addClass('d-none');
+        }
+      },
+      error: function() {
+        alert('Failed to load intakes.');
+      }
+    });
+  }
+
+  // Load groups for an intake
+  function loadGroups(intakeId) {
+    $.ajax({
+      url: 'get_organization_structure.php',
+      method: 'GET',
+      data: { intake_id: intakeId },
+      dataType: 'json',
+      success: function(response) {
+        if (response.success && response.groups?.length) {
+          if (!selectedIntake) selectedIntake = {};
+          selectedIntake.groups = response.groups;
+          renderGroups();
+        } else {
+          alert('No groups found for this intake.');
+          $('#groupsSection').addClass('d-none');
+        }
+      },
+      error: function() {
+        alert('Failed to load groups.');
+      }
+    });
+  }
+
   // Event handlers
+
+  // Department path selection
+  $('#byDepartmentBtn').on('click', function() {
+    currentSelectionPath = 'department';
+    $(this).addClass('active').removeClass('btn-outline-primary');
+    $('#byProgramBtn').addClass('btn-outline-primary').removeClass('active');
+    resetSelectors();
+    $('#departmentSection').removeClass('d-none');
+  });
+
+  // Program path selection
+  $('#byProgramBtn').on('click', function() {
+    currentSelectionPath = 'program';
+    $(this).addClass('active').removeClass('btn-outline-primary');
+    $('#byDepartmentBtn').addClass('btn-outline-primary').removeClass('active');
+    resetSelectors();
+    $('#programSection').removeClass('d-none');
+    renderPrograms(); // Refresh programs list
+  });
 
   $('#departmentSelect').on('change', function() {
     const depId = $(this).val();
@@ -316,27 +438,35 @@ $(function() {
     $('#programSelect').val('');
     $('#intakeSelect').val('');
     $('#groupsList').empty();
-    $('#groupsSection, #intakeSection').addClass('d-none');
+    $('#intakeSection, #groupsSection').addClass('d-none');
 
-    renderPrograms();
+    if (selectedDepartment) {
+      renderPrograms();
+    }
   });
 
   $('#programSelect').on('change', function() {
     const progId = $(this).val();
-    selectedProgram = findProgramById(selectedDepartment, progId);
+    selectedProgram = findProgramById(progId);
     selectedIntake = null;
 
     $('#intakeSelect').val('');
     $('#groupsList').empty();
     $('#groupsSection').addClass('d-none');
 
-    renderIntakes();
+    if (selectedProgram) {
+      loadIntakes(selectedProgram.id);
+    }
   });
 
   $('#intakeSelect').on('change', function() {
     const intakeId = $(this).val();
+    if (!selectedProgram || !intakeId) return;
+    
     selectedIntake = findIntakeById(selectedProgram, intakeId);
-    renderGroups();
+    if (selectedIntake) {
+      loadGroups(selectedIntake.id);
+    }
   });
 
   // Group checkbox change
@@ -363,13 +493,14 @@ $(function() {
     $(`#groupsList input[type=checkbox][value="${id}"]`).prop('checked', false);
   });
 
-  // Add Another Group button click - show selectors again
+  // Add Another Group button click
   $('#addGroupBtn').on('click', function() {
     $('#selectorsContainer').show();
     $(this).hide();
+    resetSelectors();
   });
   
-  // Load data on page ready
+  // Initial load
   loadOrganizationStructure();
 });
 </script>

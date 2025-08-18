@@ -5,10 +5,19 @@
 
 
         <li class="nav-item">
-            <div class="card border-0 shadow-sm mb-3 role-card" style="background-color: rgba(255, 255, 255, 0.95); border: none;">
+            <div class="card1 border-0 shadow-sm mb-3 role-card" style="background-color: rgba(255, 255, 255, 0.95); border: none;">
                 <div class="card-body p-3">
                     <?php
                     $role = $_SESSION["role"];
+                    $user_id = $_SESSION["id"];
+                    // get school
+                    $sql = "SELECT * FROM users WHERE id = $user_id";
+                    $result = mysqli_query($connection, $sql);
+                    $row = mysqli_fetch_assoc($result);
+                    $school_id_menu = $row["school"];
+
+
+
                     $roleInfo = [
                         'admin' => [
                             'icon' => 'bi-shield-check',
@@ -38,6 +47,12 @@
                             'icon' => 'bi-person-workspace',
                             'color' => 'rgb(3,31,80)',
                             'title' => 'DTLE',
+                            'bg' => 'bg-warning bg-opacity-10'
+                        ],
+                        'lecturer' => [
+                            'icon' => 'bi-person-workspace',
+                            'color' => 'rgb(3,31,80)',
+                            'title' => 'Lecturer',
                             'bg' => 'bg-warning bg-opacity-10'
                         ]
                     ];
@@ -133,6 +148,17 @@
     <?php     
         }?>
 
+<?php if($role == 'lecturer') { 
+    ?>
+   
+   <li class="nav-item">
+            <a class="nav-link collapsed" href="all_timetable.php">
+                <i class="bi bi-calendar-check"></i><span>View Timetable</span>
+            </a>
+        </li>
+    <?php     
+        }?>
+
 
 <?php if($role == 'dean_office') { 
     ?>
@@ -153,10 +179,12 @@
         </li>
 
         <li class="nav-item">
-            <a class="nav-link collapsed" href="manage_campus.php">
+            <a class="nav-link collapsed" href="school_page.php?id=<?php echo $school_id_menu; ?>">
                 <i class="bi bi-people"></i><span>Add student groups</span>
             </a>
         </li>
+
+     
 
 
 
@@ -203,6 +231,11 @@
         <li class="nav-item">
             <a class="nav-link collapsed" href="system.php">
                 <i class="bi bi-gear"></i><span>System Settings</span>
+            </a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link collapsed" href="campus.php">
+                <i class="bi bi-building"></i><span>campus</span>
             </a>
         </li>
 

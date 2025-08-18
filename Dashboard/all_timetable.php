@@ -376,27 +376,55 @@ async function loadTimetable() {
 function updateFilters() {
   const groups = apiData.flatMap(t=>t.groups||[]);
 
+  // Colleges - from all groups
   let colleges = groups.map(g=>g.college).filter(Boolean);
   setOptions(filters.college, colleges, g=>g.id);
 
+  // Schools - filtered by selected college or all
   let selectedCollege = filters.college.value;
-  let schools = selectedCollege ? groups.filter(g=>g.college?.id==selectedCollege).map(g=>g.school) : groups.map(g=>g.school);
+  let schools = selectedCollege 
+    ? groups.filter(g=>g.college?.id==selectedCollege).map(g=>g.school) 
+    : groups.map(g=>g.school);
   setOptions(filters.school, schools.filter(Boolean), g=>g.id);
 
+  // Departments - filtered by selected school or all
   let selectedSchool = filters.school.value;
-  let departments = selectedSchool ? groups.filter(g=>g.school?.id==selectedSchool).map(g=>g.department) : groups.map(g=>g.department);
+  let departments = selectedSchool 
+    ? groups.filter(g=>g.school?.id==selectedSchool).map(g=>g.department) 
+    : groups.map(g=>g.department);
   setOptions(filters.department, departments.filter(Boolean), g=>g.id);
 
+  // Programs - can come from department or directly from school
   let selectedDept = filters.department.value;
-  let programs = selectedDept ? groups.filter(g=>g.department?.id==selectedDept).map(g=>g.program) : groups.map(g=>g.program);
+  let programs = [];
+  
+  if (selectedDept) {
+    // Programs from selected department
+    programs = groups.filter(g=>g.department?.id==selectedDept).map(g=>g.program);
+  } else if (selectedSchool) {
+    // Programs from selected school (department is null)
+    programs = groups.filter(g=>
+      g.school?.id==selectedSchool && 
+      (!g.department || g.department.id==null)
+    ).map(g=>g.program);
+  } else {
+    // All programs
+    programs = groups.map(g=>g.program);
+  }
   setOptions(filters.program, programs.filter(Boolean), g=>g.id);
 
+  // Intakes - filtered by selected program or all
   let selectedProg = filters.program.value;
-  let intakes = selectedProg ? groups.filter(g=>g.program?.id==selectedProg).map(g=>g.intake) : groups.map(g=>g.intake);
+  let intakes = selectedProg 
+    ? groups.filter(g=>g.program?.id==selectedProg).map(g=>g.intake) 
+    : groups.map(g=>g.intake);
   setOptions(filters.intake, intakes.filter(Boolean), g=>g.id);
 
+  // Groups - filtered by selected intake or all
   let selectedIntake = filters.intake.value;
-  let groupList = selectedIntake ? groups.filter(g=>g.intake?.id==selectedIntake) : groups;
+  let groupList = selectedIntake 
+    ? groups.filter(g=>g.intake?.id==selectedIntake) 
+    : groups;
   setOptions(filters.group, groupList.filter(Boolean), g=>g.id);
 }
 
@@ -421,7 +449,7 @@ function filterData() {
       const g = (t.groups||[]).filter(gr => {
         return (!college || gr.college?.id==college)
             && (!school || gr.school?.id==school)
-            && (!dept || gr.department?.id==dept)
+            && (!dept || (gr.department ? gr.department.id==dept : dept===''))
             && (!prog || gr.program?.id==prog)
             && (!intake || gr.intake?.id==intake)
             && (!group || gr.id==group);

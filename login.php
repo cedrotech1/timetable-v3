@@ -57,11 +57,9 @@ if (isset($_POST["login"])) {
                 $_SESSION['campus'] = $row['campus'];
                 $_SESSION['school_id'] = $row['school'];
 
-                if (strtolower($row['role']) === 'lecturer') {
-                  echo "<script>window.location.href='lecturer_dashboard.php'</script>";
-              } else {
+              
                   echo "<script>window.location.href='Dashboard/index.php'</script>";
-              }
+              
                 exit; // Exit script after redirection
             } else {
                 $error = "Sorry! Your account is deactivated by the admin.";

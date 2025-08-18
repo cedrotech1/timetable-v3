@@ -21,14 +21,17 @@ $campusId  = $user['campus'] ?? null;
 $collegeId = $user['college'] ?? null;
 $schoolId  = $user['school'] ?? null;
 
-// fetch school name
+// fetch school info
 $school = null;
 if ($schoolId) {
-  $stmt = $connection->prepare("SELECT * FROM school WHERE id = ?");
+  $stmt = $connection->prepare("SELECT s.*, c.name as college_name FROM school s 
+                              LEFT JOIN college c ON s.college_id = c.id 
+                              WHERE s.id = ?");
   $stmt->bind_param("i", $schoolId);
   $stmt->execute();
   $school = $stmt->get_result()->fetch_assoc();
   $schoolName = $school['name'] ?? 'Unknown';
+  $collegeName = $school['college_name'] ?? 'Unknown';
 }
 
 // fetch campus info
@@ -44,7 +47,7 @@ if ($campusId) {
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>Timetable</title>
+<title>School Timetable</title>
 <meta content="" name="description">
   <meta content="" name="keywords">
 
@@ -181,24 +184,11 @@ select.form-select { font-size: 12px; padding: 2px 4px; }
 <!-- Nested Filters -->
 <div class="filter-container mb-4">
   <div class="row g-3 align-items-end">
-    <?php if(empty($schoolId)): ?>
-    <div class="col-md-2 col-sm-4">
-      <label for="collegeFilter" class="form-label fw-semibold">College</label>
-      <select id="collegeFilter" class="form-select form-select-sm">
-        <option value="">All</option>
-      </select>
-    </div>
-    <div class="col-md-2 col-sm-4">
-      <label for="schoolFilter" class="form-label fw-semibold">School</label>
-      <select id="schoolFilter" class="form-select form-select-sm">
-        <option value="">All</option>
-      </select>
-    </div>
-    <?php endif; ?>
     <div class="col-md-3 col-sm-4">
       <label for="departmentFilter" class="form-label fw-semibold">Department</label>
       <select id="departmentFilter" class="form-select form-select-sm">
         <option value="">All</option>
+        <option value="null">No Department</option>
       </select>
     </div>
     <div class="col-md-3 col-sm-4">
@@ -228,11 +218,10 @@ select.form-select { font-size: 12px; padding: 2px 4px; }
 
 <br>
 <!-- Dynamic view info -->
-<h2 class="fw-semibold timetable-title mt-2">Timetable for school <?php echo $schoolName ?></h2>
+<h2 class="fw-semibold timetable-title mt-2">Timetable for <?php echo htmlspecialchars($schoolName) ?></h2>
 <div id="currentView" style="font-size:13px; line-height:1.4; margin-bottom:10px; padding:0;">
   Loading timetable view...
 </div>
-
 
 <div class="table-responsive">
 <table class="table table-bordered" id="timetableTable">
@@ -266,10 +255,9 @@ select.form-select { font-size: 12px; padding: 2px 4px; }
 <script>
 let apiData = [];
 const tableBody = document.querySelector('#timetableTable tbody');
+const userSchoolId = <?php echo $schoolId ?? 'null'; ?>;
 
 const filters = {
-  college: document.getElementById('collegeFilter'),
-  school: document.getElementById('schoolFilter'),
   department: document.getElementById('departmentFilter'),
   program: document.getElementById('programFilter'),
   intake: document.getElementById('intakeFilter'),
@@ -283,7 +271,6 @@ const searchFields = {
 };
 
 const currentViewEl = document.getElementById('currentView');
-const userSchoolId = <?php echo $schoolId ?? 'null'; ?>;
 
 // Helper to populate select options
 function setOptions(select, items, getId=id=>id) {
@@ -301,26 +288,27 @@ function updateCurrentView() {
 
   let academicYear = "<?php echo $academic_year_label ?? ''; ?>";
   let semester = "<?php echo $semester ?? ''; ?>";
+  let campusName = "<?php echo $campus['name'] ?? ''; ?>";
+  let schoolName = "<?php echo htmlspecialchars($schoolName ?? '') ?>";
+  let collegeName = "<?php echo htmlspecialchars($collegeName ?? '') ?>";
 
   if (academicYear) html += `<strong>Academic Year:</strong> ${academicYear}<br>`;
   if (semester) html += `<strong>Semester:</strong> ${semester}<br>`;
-  let campusName = "<?php echo $campus['name'] ?? ''; ?>";
   if (campusName) html += `<strong>Campus:</strong> ${campusName}<br>`;
+  html += `<strong>School:</strong> ${schoolName}<br>`;
+  html += `<strong>College:</strong> ${collegeName}<br>`;
 
-  <?php if(!empty($schoolId)): ?>
-    let schoolName = "<?php echo $user['school_name'] ?? ''; ?>";
-    if (schoolName) html += `<strong>School:</strong> ${schoolName}<br>`;
-  <?php else: ?>
-    if (filters.college.value) html += `<strong>College:</strong> ${filters.college.options[filters.college.selectedIndex].text}<br>`;
-    if (filters.school.value) html += `<strong>School:</strong> ${filters.school.options[filters.school.selectedIndex].text}<br>`;
-  <?php endif; ?>
-  
-  if (filters.department.value) html += `<strong>Department:</strong> ${filters.department.options[filters.department.selectedIndex].text}<br>`;
+  if (filters.department.value) {
+    if (filters.department.value === 'null') {
+      html += `<strong>Department:</strong> No Department<br>`;
+    } else {
+      html += `<strong>Department:</strong> ${filters.department.options[filters.department.selectedIndex].text}<br>`;
+    }
+  }
   if (filters.program.value) html += `<strong>Program:</strong> ${filters.program.options[filters.program.selectedIndex].text}<br>`;
   if (filters.intake.value) html += `<strong>Intake:</strong> ${filters.intake.options[filters.intake.selectedIndex].text}<br>`;
   if (filters.group.value) html += `<strong>Group:</strong> ${filters.group.options[filters.group.selectedIndex].text}<br>`;
 
-  // Add search terms to current view
   if (searchFields.lecturer.value) html += `<strong>Lecturer Search:</strong> "${searchFields.lecturer.value}"<br>`;
   if (searchFields.facility.value) html += `<strong>Facility Search:</strong> "${searchFields.facility.value}"<br>`;
   if (searchFields.module.value) html += `<strong>Module Search:</strong> "${searchFields.module.value}"<br>`;
@@ -385,12 +373,12 @@ async function loadTimetable() {
     const res = await fetch('./get_timetable.php');
     const json = await res.json();
     
-    // Filter data based on user's school ID if set
+    // Filter data based on user's school ID
     apiData = (json.data || []).map(t => {
-      // Filter groups by campus and school
       t.groups = (t.groups || []).filter(g => {
+        // Filter by campus and school
         const campusMatch = g.campus?.id == <?php echo $campusId ?? 0; ?>;
-        const schoolMatch = userSchoolId ? g.school?.id == userSchoolId : true;
+        const schoolMatch = g.school?.id == userSchoolId;
         return campusMatch && schoolMatch;
       });
       return t;
@@ -407,38 +395,34 @@ async function loadTimetable() {
 function updateFilters() {
   const groups = apiData.flatMap(t => t.groups || []);
 
-  <?php if(empty($schoolId)): ?>
-    // Only show college/school filters if user doesn't have a school assigned
-    let colleges = groups.map(g => g.college).filter(Boolean);
-    setOptions(filters.college, colleges, g => g.id);
+  // Department filter - show all departments in the school, including null (for programs directly under school)
+  let departments = groups.map(g => g.department).filter(d => d !== undefined);
+  setOptions(filters.department, departments, d => d ? d.id : 'null');
 
-    let selectedCollege = filters.college.value;
-    let schools = selectedCollege ? 
-      groups.filter(g => g.college?.id == selectedCollege).map(g => g.school) : 
-      groups.map(g => g.school);
-    setOptions(filters.school, schools.filter(Boolean), g => g.id);
-  <?php endif; ?>
-
-  // Department filter - only show departments from the user's school
-  let departments = userSchoolId ? 
-    groups.filter(g => g.school?.id == userSchoolId).map(g => g.department) : 
-    (filters.school?.value ? 
-      groups.filter(g => g.school?.id == filters.school.value).map(g => g.department) : 
-      groups.map(g => g.department));
-  setOptions(filters.department, departments.filter(Boolean), g => g.id);
-
+  // Program filter - depends on department selection
   let selectedDept = filters.department.value;
-  let programs = selectedDept ? 
-    groups.filter(g => g.department?.id == selectedDept).map(g => g.program) : 
-    groups.map(g => g.program);
-  setOptions(filters.program, programs.filter(Boolean), g => g.id);
+  let programs = [];
+  
+  if (selectedDept === 'null') {
+    // Programs directly under school (no department)
+    programs = groups.filter(g => !g.department).map(g => g.program);
+  } else if (selectedDept) {
+    // Programs from selected department
+    programs = groups.filter(g => g.department?.id == selectedDept).map(g => g.program);
+  } else {
+    // All programs in the school
+    programs = groups.map(g => g.program);
+  }
+  setOptions(filters.program, programs.filter(Boolean), p => p.id);
 
+  // Intake filter - depends on program selection
   let selectedProg = filters.program.value;
   let intakes = selectedProg ? 
     groups.filter(g => g.program?.id == selectedProg).map(g => g.intake) : 
     groups.map(g => g.intake);
-  setOptions(filters.intake, intakes.filter(Boolean), g => g.id);
+  setOptions(filters.intake, intakes.filter(Boolean), i => i.id);
 
+  // Group filter - depends on intake selection
   let selectedIntake = filters.intake.value;
   let groupList = selectedIntake ? 
     groups.filter(g => g.intake?.id == selectedIntake) : 
@@ -463,10 +447,12 @@ function filterData() {
     .filter(t => matchesModuleSearch(t, moduleSearch))
     .map(t => {
       const g = (t.groups || []).filter(gr => {
-        return (!department || gr.department?.id == department) &&
-            (!prog || gr.program?.id == prog) &&
-            (!intake || gr.intake?.id == intake) &&
-            (!group || gr.id == group);
+        const deptMatch = !department || 
+                         (department === 'null' ? !gr.department : gr.department?.id == department);
+        return deptMatch &&
+               (!prog || gr.program?.id == prog) &&
+               (!intake || gr.intake?.id == intake) &&
+               (!group || gr.id == group);
       });
       return {...t, groups: g};
     })
@@ -507,7 +493,7 @@ function renderTable(data) {
           <td>${g.name}</td>
           <td>${g.intake ? `${g.intake.year}-${String(g.intake.month).padStart(2,'0')}` : ''}</td>
           <td>${g.program?.name || ''}</td>
-          <td>${g.department?.name || ''}</td>
+          <td>${g.department?.name || 'N/A'}</td>
           <td>${g.school?.name || ''}</td>
           <td>${g.college?.name || ''}</td>
           ${firstRow ? `<td rowspan="${rowspan * sessionKeys.length}">${lecturers}</td>

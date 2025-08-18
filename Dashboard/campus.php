@@ -2,9 +2,22 @@
 session_start();
 include('connection.php');
 
+$user_id = $_SESSION['id'] ?? 0;
+
+$stmt = $connection->prepare("SELECT * FROM users WHERE id = ?");
+$stmt->bind_param("i", $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+$user = $result->fetch_assoc() ?: [];
+
+$role      = $user['role'] ?? '';
+$campusId  = $user['campus'] ?? null;
+$collegeId = $user['college'] ?? null;
+$schoolId  = $user['school'] ?? null;
+
 // Fetch all campuses
 $campuses = [];
-$query = "SELECT * FROM campus ORDER BY name";
+$query = "SELECT * FROM campus where id = $campusId ORDER BY name";
 $result = $connection->query($query);
 while ($row = $result->fetch_assoc()) {
     $campuses[$row['id']] = $row;
@@ -36,7 +49,8 @@ while ($row = $result->fetch_assoc()) {
 // Fetch all programs with their school (and department if exists)
 $programs = [];
 $query = "SELECT p.*, s.name as school_name, 
-                 COALESCE(d.name, 'No Department') as department_name 
+                 d.name as department_name,
+                 d.id as department_id
           FROM program p 
           LEFT JOIN school s ON p.school_id = s.id 
           LEFT JOIN department d ON p.department_id = d.id 
@@ -78,9 +92,6 @@ while ($row = $result->fetch_assoc()) {
         .structure-table tr:nth-child(even) {
             background-color: #f8f9fa;
         }
-        .structure-table tr:hover {
-            background-color: #f1f3f5;
-        }
         .no-data {
             color: #6c757d;
             font-style: italic;
@@ -93,11 +104,26 @@ while ($row = $result->fetch_assoc()) {
         }
         .program-item {
             margin-bottom: 5px;
+            padding: 3px;
+            border-radius: 2px;
+        }
+        .department-programs {
+            background-color: #e5ebf0;
+        }
+        .no-department-programs {
+            background-color: #f0e5e5;
         }
         .department-name {
             font-weight: 500;
             color: #495057;
             margin-top: 5px;
+            border-bottom: 1px solid #ccc;
+        }
+        .no-department-title {
+            font-weight: 500;
+            color: #495057;
+            margin-top: 5px;
+            border-bottom: 1px solid #ccc;
         }
         .clickable {
             color: #031f50;
@@ -193,31 +219,51 @@ while ($row = $result->fetch_assoc()) {
                                                     <?php if (!empty($school['programs'])): ?>
                                                         <div class="programs-list">
                                                             <?php 
-                                                            // Group programs by department
-                                                            $programsByDept = [];
+                                                            // Separate programs with departments and without
+                                                            $departmentPrograms = [];
+                                                            $noDepartmentPrograms = [];
+                                                            
                                                             foreach ($school['programs'] as $programId) {
                                                                 $program = $programs[$programId];
-                                                                $deptName = $program['department_name'];
-                                                                if (!isset($programsByDept[$deptName])) {
-                                                                    $programsByDept[$deptName] = [];
+                                                                if ($program['department_id']) {
+                                                                    if (!isset($departmentPrograms[$program['department_id']])) {
+                                                                        $departmentPrograms[$program['department_id']] = [
+                                                                            'name' => $program['department_name'],
+                                                                            'programs' => []
+                                                                        ];
+                                                                    }
+                                                                    $departmentPrograms[$program['department_id']]['programs'][] = $program;
+                                                                } else {
+                                                                    $noDepartmentPrograms[] = $program;
                                                                 }
-                                                                $programsByDept[$deptName][] = $program;
                                                             }
                                                             
-                                                            foreach ($programsByDept as $deptName => $deptPrograms): 
-                                                                if ($deptName != 'No Department'): ?>
-                                                                    <div class="department-name">
-                                                                        <?= htmlspecialchars($deptName) ?>
-                                                                    </div>
-                                                                <?php endif; ?>
-                                                                <?php foreach ($deptPrograms as $program): ?>
-                                                                    <div class="program-item">
-                                                                        <a href="program_page.php?id=<?= $program['id'] ?>" class="clickable">
+                                                            // Display programs with departments first
+                                                            foreach ($departmentPrograms as $dept): ?>
+                                                                <div class="department-name">
+                                                                    Department: <?= htmlspecialchars($dept['name']) ?>
+                                                                </div>
+                                                                <?php foreach ($dept['programs'] as $program): ?>
+                                                                    <div class="program-item department-programs">
+                                                                        <a href="program_management.php?program_id=<?= $program['id'] ?>&program_name=<?= urlencode($program['name']) ?>" class="clickable">
                                                                             <?= htmlspecialchars($program['name']) ?>
                                                                         </a>
                                                                     </div>
                                                                 <?php endforeach; ?>
                                                             <?php endforeach; ?>
+                                                            
+                                                            <?php if (!empty($noDepartmentPrograms)): ?>
+                                                                <div class="no-department-title">
+                                                                    Programs Without Department
+                                                                </div>
+                                                                <?php foreach ($noDepartmentPrograms as $program): ?>
+                                                                    <div class="program-item no-department-programs">
+                                                                        <a href="program_management.php?program_id=<?= $program['id'] ?>&program_name=<?= urlencode($program['name']) ?>" class="clickable">
+                                                                            <?= htmlspecialchars($program['name']) ?>
+                                                                        </a>
+                                                                    </div>
+                                                                <?php endforeach; ?>
+                                                            <?php endif; ?>
                                                         </div>
                                                     <?php else: ?>
                                                         <span class="no-data">No programs available</span>

@@ -10,9 +10,11 @@ if ($school_id <= 0) {
 }
 
 /* ---- Fetch school (+ optional college/campus for header) ---- */
+// First, update the school query to include college and campus IDs
 $school = [];
 $stmt = $connection->prepare("
-    SELECT s.*, c.name AS college_name, camp.name AS campus_name
+    SELECT s.*, c.name AS college_name, camp.name AS campus_name, 
+           c.id as college_id, camp.id as campus_id
     FROM school s
     LEFT JOIN college c ON s.college_id = c.id
     LEFT JOIN campus camp ON c.campus_id = camp.id
@@ -24,10 +26,23 @@ if ($stmt) {
     $res = $stmt->get_result();
     $school = $res->fetch_assoc();
 }
-if (!$school) {
-    http_response_code(404);
-    echo 'School not found';
-    exit;
+
+// Fetch all departments for this school
+$departments = [];
+$stmt = $connection->prepare("SELECT * FROM department WHERE school_id = ? ORDER BY name");
+if ($stmt) {
+    $stmt->bind_param("i", $school_id);
+    $stmt->execute();
+    $res = $stmt->get_result();
+    while ($row = $res->fetch_assoc()) {
+        $departments[$row['id']] = $row;
+    }
+}
+
+// Prepare department options for selects
+$departmentOptions = ['' => '-- No Department --'];
+foreach ($departments as $dept) {
+    $departmentOptions[$dept['id']] = $dept['name'];
 }
 
 /* ---- AJAX API (same file) ---- */
@@ -51,11 +66,25 @@ if (isset($_GET['ajax'])) {
         switch ($action) {
             case 'list_programs': {
                 $list = [];
-                $q = $connection->prepare("SELECT id, name, code FROM program WHERE school_id = ? ORDER BY name");
+                $q = $connection->prepare("SELECT p.id, p.name, p.code, d.name as department_name, d.id as department_id 
+                                       FROM program p 
+                                       LEFT JOIN department d ON p.department_id = d.id 
+                                       WHERE p.school_id = ? 
+                                       ORDER BY p.name");
                 $q->bind_param("i", $school_id);
                 $q->execute();
                 $rs = $q->get_result();
-                while ($row = $rs->fetch_assoc()) { $list[] = $row; }
+                while ($row = $rs->fetch_assoc()) { 
+                    $list[] = [
+                        'id' => $row['id'],
+                        'name' => $row['name'],
+                        'code' => $row['code'],
+                        'department' => $row['department_name'] ? [
+                            'id' => $row['department_id'],
+                            'name' => $row['department_name']
+                        ] : null
+                    ];
+                }
                 echo json_encode(['success' => true, 'data' => $list]);
                 break;
             }
@@ -82,9 +111,12 @@ if (isset($_GET['ajax'])) {
                         break;
                     }
                 }
-                $ins = $connection->prepare("INSERT INTO program (name, code, school_id) VALUES (?, ?, ?)");
+                $department_id = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : null;
+                if ($department_id === 0) $department_id = null;
+                
+                $ins = $connection->prepare("INSERT INTO program (name, code, school_id, department_id) VALUES (?, ?, ?, ?)");
                 $codeParam = ($code === '' ? null : $code);
-                $ins->bind_param('ssi', $name, $codeParam, $school_id);
+                $ins->bind_param('ssii', $name, $codeParam, $school_id, $department_id);
                 $ins->execute();
                 echo json_encode(['success' => true, 'message' => 'Program added']);
                 break;
@@ -115,9 +147,12 @@ if (isset($_GET['ajax'])) {
                         break;
                     }
                 }
-                $up = $connection->prepare("UPDATE program SET name = ?, code = ? WHERE id = ? AND school_id = ?");
+                $department_id = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : null;
+                if ($department_id === 0) $department_id = null;
+                
+                $up = $connection->prepare("UPDATE program SET name = ?, code = ?, department_id = ? WHERE id = ? AND school_id = ?");
                 $codeParam = ($code === '' ? null : $code);
-                $up->bind_param('ssii', $name, $codeParam, $id, $school_id);
+                $up->bind_param('ssiii', $name, $codeParam, $department_id, $id, $school_id);
                 $up->execute();
                 echo json_encode(['success' => true, 'message' => 'Program updated']);
                 break;
@@ -197,7 +232,7 @@ if (isset($_GET['ajax'])) {
                 $toInsert = array_values($normalized);
 
                 $inserted = 0; $skipped = 0; $errors = 0; $skippedItems = [];
-                $ins = $connection->prepare("INSERT INTO program (name, code, school_id) VALUES (?, ?, ?)");
+                $ins = $connection->prepare("INSERT INTO program (name, code, school_id, department_id) VALUES (?, ?, ?, ?)");
                 foreach ($toInsert as $it) {
                     $nm = $it['name'];
                     $cd = $it['code'];
@@ -216,8 +251,14 @@ if (isset($_GET['ajax'])) {
                         }
                     }
                     $codeParam = ($cd === '' ? null : $cd);
-                    $ins->bind_param('ssi', $nm, $codeParam, $school_id);
-                    if ($ins->execute()) $inserted++; else $errors++;
+                    $department_id = null; // No department in bulk import for now
+                    $ins->bind_param('ssii', $nm, $codeParam, $school_id, $department_id);
+                    if ($ins->execute()) {
+                        $inserted++;
+                    } else {
+                        $errors++;
+                        error_log("Error inserting program: " . $connection->error);
+                    }
                 }
                 echo json_encode([
                     'success' => true,
@@ -228,6 +269,92 @@ if (isset($_GET['ajax'])) {
                 break;
             }
 
+            case 'list_departments': {
+                $list = [];
+                $q = $connection->prepare("SELECT * FROM department WHERE school_id = ? ORDER BY name");
+                $q->bind_param("i", $school_id);
+                $q->execute();
+                $rs = $q->get_result();
+                while ($row = $rs->fetch_assoc()) { 
+                    $list[] = $row;
+                }
+                echo json_encode(['success' => true, 'data' => $list]);
+                break;
+            }
+            
+            case 'add_department': {
+                $name = $normalize($_POST['name'] ?? '');
+                if ($name === '') {
+                    echo json_encode(['success' => false, 'message' => 'Department name is required']);
+                    break;
+                }
+                
+                // Check if department with same name exists in this school
+                $check = $connection->prepare("SELECT id FROM department WHERE school_id = ? AND LOWER(name) = LOWER(?)");
+                $check->bind_param('is', $school_id, $name);
+                $check->execute();
+                if ($check->get_result()->num_rows > 0) {
+                    echo json_encode(['success' => false, 'message' => 'A department with this name already exists in this school']);
+                    break;
+                }
+                
+                $ins = $connection->prepare("INSERT INTO department (name, school_id) VALUES (?, ?)");
+                $ins->bind_param('si', $name, $school_id);
+                $ins->execute();
+                echo json_encode(['success' => true, 'message' => 'Department added', 'id' => $connection->insert_id]);
+                break;
+            }
+            
+            case 'edit_department': {
+                $id = (int)($_POST['id'] ?? 0);
+                $name = $normalize($_POST['name'] ?? '');
+                
+                if ($id <= 0 || $name === '') {
+                    echo json_encode(['success' => false, 'message' => 'Invalid payload']);
+                    break;
+                }
+                
+                // Check if another department with same name exists in this school
+                $check = $connection->prepare("SELECT id FROM department WHERE school_id = ? AND LOWER(name) = LOWER(?) AND id != ?");
+                $check->bind_param('isi', $school_id, $name, $id);
+                $check->execute();
+                if ($check->get_result()->num_rows > 0) {
+                    echo json_encode(['success' => false, 'message' => 'Another department with this name already exists']);
+                    break;
+                }
+                
+                $up = $connection->prepare("UPDATE department SET name = ? WHERE id = ? AND school_id = ?");
+                $up->bind_param('sii', $name, $id, $school_id);
+                $up->execute();
+                echo json_encode(['success' => true, 'message' => 'Department updated']);
+                break;
+            }
+            
+            case 'delete_department': {
+                $id = (int)($_POST['id'] ?? 0);
+                if ($id <= 0) {
+                    echo json_encode(['success' => false, 'message' => 'Invalid id']);
+                    break;
+                }
+                
+                // Check if department has programs
+                $check = $connection->prepare("SELECT COUNT(*) as count FROM program WHERE department_id = ?");
+                $check->bind_param('i', $id);
+                $check->execute();
+                $count = $check->get_result()->fetch_assoc()['count'];
+                
+                if ($count > 0) {
+                    echo json_encode(['success' => false, 'message' => 'Cannot delete department with assigned programs']);
+                    break;
+                }
+                
+                $del = $connection->prepare("DELETE FROM department WHERE id = ? AND school_id = ?");
+                $del->bind_param('ii', $id, $school_id);
+                $del->execute();
+                echo json_encode(['success' => true, 'message' => 'Department deleted']);
+                break;
+            }
+            
             default:
                 echo json_encode(['success' => false, 'message' => 'Unknown action']);
         }
@@ -267,6 +394,20 @@ if (isset($_GET['ajax'])) {
         .file-drop.dragover { border-color:#0d6efd; background:#eef4ff; }
         .table td, .table th { vertical-align: middle; }
         .w-90 { width:90%; }
+        .btn-primary,.btn-outline-primary { background-color: rgb(22, 50, 99); color:#fff; }
+        .btn-primary:hover,.btn-outline-primary:hover { background-color: rgb(147, 144, 204); }
+        .btn-danger,.btn-outline-danger { background-color: rgb(207, 93, 0); color:#fff; }
+        .btn-danger:hover,.btn-outline-danger:hover { background-color: rgb(207, 4, 4); }
+
+        h5 { font-size: 17px !important; background-color: rgb(22, 50, 99) !important; color:#fff !important; padding: 6px !important; margin-bottom: 10px !important; border-radius: 5px !important; }
+        h4 { font-size: 17px !important; background-color: rgb(22, 50, 99) !important; color:#fff !important; padding: 6px !important; margin-bottom: 10px !important; border-radius: 5px !important; }
+        h2 { font-size: 17px !important; background-color: rgb(22, 50, 99) !important; color:#fff !important; padding: 6px !important; margin-bottom: 10px !important; border-radius: 5px !important; }
+        th { font-size: 17px !important; background-color: rgb(22, 50, 99) !important; color:#fff !important; padding: 6px !important; margin-bottom: 10px !important; border-radius: 5px !important; }
+       /* program defalt link color */
+       table a { color: rgb(0, 2, 5) !important; }
+        
+    
+        
     </style>
 </head>
 <body>
@@ -274,18 +415,21 @@ if (isset($_GET['ajax'])) {
 <?php include('./includes/menu.php'); ?>
 
 <main id="main" class="main">
-    <div class="card p-4">
-        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-            <div>
-                <h3 class="mb-0">School: <?= htmlspecialchars($school['name']) ?></h3>
-                <small class="text-muted">
+    <div class="p-4">
+        <div class="card school_details p-2 gap-2 mb-3">
+            <div class="description">
+                <h4 class="mb-0">School: <?= htmlspecialchars($school['name']) ?></h4>
+                <small class="">
                     <?php if(!empty($school['college_name'])): ?>
                         College: <?= htmlspecialchars($school['college_name']) ?><?= !empty($school['campus_name']) ? ' – Campus: '.htmlspecialchars($school['campus_name']) : '' ?>
                     <?php endif; ?>
                 </small>
             </div>
             <div class="text-end">
-                <button id="btnDeleteAll" class="btn btn-outline-danger"><i class="bi bi-trash3"></i> Delete All Programs</button>
+                <button class="btn btn-outline-primary me-2 btn-sm" data-bs-toggle="modal" data-bs-target="#departmentModal">
+                    <i class="bi bi-building"></i> Manage Departments
+                </button>
+                <button id="btnDeleteAll" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash3"></i> Delete All Programs</button>
             </div>
         </div>
 
@@ -301,6 +445,15 @@ if (isset($_GET['ajax'])) {
                         <div class="mb-3">
                             <label class="form-label">Program code (optional)</label>
                             <input type="text" class="form-control" id="addCode" placeholder="e.g., CS101" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Department (optional)</label>
+                            <select class="form-select" id="addDepartment">
+                                <option value="">-- No Department --</option>
+                                <?php foreach($departments as $dept): ?>
+                                    <option value="<?= $dept['id'] ?>"><?= htmlspecialchars($dept['name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
                         </div>
                         <button class="btn btn-primary" type="submit"><i class="bi bi-plus-lg"></i> Add</button>
                     </form>
@@ -347,13 +500,14 @@ if (isset($_GET['ajax'])) {
         <hr class="my-4" />
 
         <h5 class="mb-3">Programs in this School</h5>
-        <div class="table-responsive">
+        <div class="card table-responsive p-3">
             <table id="programsTable" class="table table-bordered table-striped w-100">
                 <thead>
                     <tr>
-                        <th style="width:45%">Program Name</th>
-                        <th style="width:25%">Code</th>
-                        <th style="width:30%">Actions</th>
+                        <th style="width:35%">Program Name</th>
+                        <th style="width:20%">Code</th>
+                        <th style="width:25%">Department</th>
+                        <th style="width:20%">Actions</th>
                     </tr>
                 </thead>
                 <tbody></tbody>
@@ -362,6 +516,50 @@ if (isset($_GET['ajax'])) {
 
     </div>
 </main>
+
+<!-- Department Management Modal -->
+<div class="modal fade" id="departmentModal" tabindex="-1" aria-labelledby="departmentModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="departmentModalLabel">Manage Departments</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="card mb-4">
+          <div class="card-header">
+            <h6 class="mb-0">Add New Department</h6>
+          </div>
+          <div class="card-body">
+            <form id="addDepartmentForm">
+              <div class="input-group">
+                <input type="text" class="form-control" id="newDepartmentName" placeholder="Department name" required>
+                <button class="btn btn-primary" type="submit">Add</button>
+              </div>
+            </form>
+          </div>
+        </div>
+        
+        <div class="table-responsive">
+          <table class="table table-bordered" id="departmentsTable">
+            <thead>
+              <tr>
+                <th>Department Name</th>
+                <th style="width: 120px;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Departments will be loaded here -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <!-- Edit Modal -->
 <div class="modal fade" id="editModal" tabindex="-1">
@@ -381,6 +579,15 @@ if (isset($_GET['ajax'])) {
             <div class="mb-3">
                 <label class="form-label">Program code (optional)</label>
                 <input type="text" id="editCode" class="form-control" />
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Department (optional)</label>
+                <select class="form-select" id="editDepartment">
+                    <option value="">-- No Department --</option>
+                    <?php foreach($departments as $dept): ?>
+                        <option value="<?= $dept['id'] ?>"><?= htmlspecialchars($dept['name']) ?></option>
+                    <?php endforeach; ?>
+                </select>
             </div>
         </form>
       </div>
@@ -434,11 +641,19 @@ if (isset($_GET['ajax'])) {
       rows.forEach(r => {
         const tr = $(`
           <tr>
-            <td>${escapeHtml(r.name ?? '')}</td>
+            <td>
+              <a href="program_management.php?program_id=${r.id}&program_name=${encodeURIComponent(r.name || '')}" class="text-primary text-decoration-none">
+                ${escapeHtml(r.name ?? '')}
+              </a>
+            </td>
             <td>${escapeHtml(r.code ?? '')}</td>
+            <td>${r.department ? escapeHtml(r.department.name) : '<span class="text-muted">None</span>'}</td>
             <td>
               <button class="btn btn-sm btn-primary me-2 btn-edit"
-                data-id="${r.id}" data-name="${escapeAttr(r.name ?? '')}" data-code="${escapeAttr(r.code ?? '')}">
+                data-id="${r.id}" 
+                data-name="${escapeAttr(r.name ?? '')}" 
+                data-code="${escapeAttr(r.code ?? '')}"
+                data-department-id="${r.department ? r.department.id : ''}">
                 <i class="bi bi-pencil-square"></i> Edit
               </button>
               <button class="btn btn-sm btn-danger btn-del" data-id="${r.id}">
@@ -458,11 +673,14 @@ if (isset($_GET['ajax'])) {
     e.preventDefault();
     const name = $('#addName').val().trim().replace(/\s+/g,' ');
     const code = $('#addCode').val().trim().replace(/\s+/g,' ');
+    const department_id = $('#addDepartment').val() || null;
     if (!name) return toast('warning','Enter a program name');
-    api('add_program', {name, code}).done(res => {
+    api('add_program', {name, code, department_id}).done(res => {
       if (res.success) {
         $('#addName').val(''); $('#addCode').val('');
-        toast('success','Program added'); loadPrograms();
+        toast('success','Program added'); 
+        loadPrograms();
+        loadDepartments(); // Refresh department list in case it was updated
       } else toast('error', res.message||'Failed');
     });
   });
@@ -470,17 +688,20 @@ if (isset($_GET['ajax'])) {
   // Edit
   let editModal = new bootstrap.Modal(document.getElementById('editModal'));
   $(document).on('click', '.btn-edit', function(){
+    const deptId = $(this).data('department-id') || '';
     $('#editId').val($(this).data('id'));
     $('#editName').val($(this).data('name'));
     $('#editCode').val($(this).data('code') || '');
+    $('#editDepartment').val(deptId);
     editModal.show();
   });
   $('#btnSaveEdit').on('click', function(){
     const id   = $('#editId').val();
     const name = $('#editName').val().trim().replace(/\s+/g,' ');
     const code = $('#editCode').val().trim().replace(/\s+/g,' ');
+    const department_id = $('#editDepartment').val() || null;
     if (!name) return toast('warning','Enter a program name');
-    api('edit_program', {id, name, code}).done(res => {
+    api('edit_program', {id, name, code, department_id}).done(res => {
       if (res.success) { toast('success','Program updated'); editModal.hide(); loadPrograms(); }
       else toast('error', res.message||'Failed');
     });
@@ -622,8 +843,125 @@ if (isset($_GET['ajax'])) {
     });
   });
 
+  // Department Management
+  const departmentModal = new bootstrap.Modal(document.getElementById('departmentModal'));
+  
+  function loadDepartments() {
+    api('list_departments').done(res => {
+      if (!res.success) return;
+      
+      // Update department dropdowns
+      const deptSelects = $('select[id$="Department"]').not('#departmentSelect');
+      const currentValues = {};
+      deptSelects.each(function() {
+        currentValues[this.id] = $(this).val();
+      });
+      
+      const defaultOption = '<option value="">-- No Department --</option>';
+      const options = res.data.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
+      
+      deptSelects.each(function() {
+        const currentVal = currentValues[this.id];
+        $(this).html(defaultOption + options);
+        if (currentVal) $(this).val(currentVal);
+      });
+      
+      // Update departments table
+      const tbody = $('#departmentsTable tbody').empty();
+      res.data.forEach(dept => {
+        tbody.append(`
+          <tr>
+            <td>${escapeHtml(dept.name)}</td>
+            <td class="text-end">
+              <button class="btn btn-sm btn-outline-primary me-2 btn-edit-dept" 
+                      data-id="${dept.id}" data-name="${escapeAttr(dept.name)}">
+                <i class="bi bi-pencil"></i>
+              </button>
+              <button class="btn btn-sm btn-outline-danger btn-delete-dept" 
+                      data-id="${dept.id}" data-name="${escapeAttr(dept.name)}">
+                <i class="bi bi-trash"></i>
+              </button>
+            </td>
+          </tr>
+        `);
+      });
+    });
+  }
+  
+  // Add department
+  $('#addDepartmentForm').on('submit', function(e) {
+    e.preventDefault();
+    const name = $('#newDepartmentName').val().trim();
+    if (!name) return toast('warning', 'Department name is required');
+    
+    api('add_department', {name}).done(res => {
+      if (res.success) {
+        $('#newDepartmentName').val('');
+        loadDepartments();
+        toast('success', 'Department added');
+      } else {
+        toast('error', res.message || 'Failed to add department');
+      }
+    });
+  });
+  
+  // Edit department
+  $(document).on('click', '.btn-edit-dept', function() {
+    const id = $(this).data('id');
+    const name = $(this).data('name');
+    
+    Swal.fire({
+      title: 'Edit Department',
+      input: 'text',
+      inputValue: name,
+      showCancelButton: true,
+      confirmButtonText: 'Update',
+      inputValidator: (value) => !value && 'Department name is required'
+    }).then((result) => {
+      if (result.isConfirmed) {
+        api('edit_department', {id, name: result.value}).done(res => {
+          if (res && res.success) {
+            loadDepartments();
+            toast('success', 'Department updated successfully');
+          } else {
+            const errorMsg = res && res.message ? res.message : 'Failed to update department';
+            toast('error', errorMsg);
+          }
+        });
+      }
+    });
+  });
+  
+  // Delete department
+  $(document).on('click', '.btn-delete-dept', function() {
+    const id = $(this).data('id');
+    const name = $(this).data('name');
+    
+    Swal.fire({
+      title: 'Delete Department?',
+      text: `Are you sure you want to delete "${name}"?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Yes, delete it!',
+      cancelButtonText: 'Cancel',
+      confirmButtonColor: '#dc3545'
+    }).then((result) => {
+      if (result.isConfirmed) {
+        api('delete_department', {id}).done(res => {
+          if (res.success) {
+            loadDepartments();
+            toast('success', 'Department deleted');
+          } else {
+            toast('error', res.message || 'Failed to delete department');
+          }
+        });
+      }
+    });
+  });
+
   // Init
   loadPrograms();
+  loadDepartments();
 })();
 </script>
 </body>

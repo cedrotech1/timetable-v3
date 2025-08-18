@@ -158,16 +158,14 @@ include ('./includes/menu.php');
       </div>
 
       <!-- Facility select -->
-      <div class="col-md-12">
-        <div class="card" style="border: none;">
-          <div class="card-body">
+      
+        
             <?php include ('./facility_selector.php'); ?>
-          </div>
-        </div>
-      </div>
+          
+      <br>
 
       <!-- Module select -->
-      <div class="col-md-12">
+      <div class="col-md-12 mt-5">
         <div class="card" style="border: none;">
           <div class="card-body">
             <?php include ('./module_selector.php'); ?>

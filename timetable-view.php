@@ -113,7 +113,7 @@ h2 {
                     <th>Department</th>
                     <th>Program</th>
                     <th>Lecturers</th>
-                  
+                    <th>Status</th>
                 </tr>
             </thead>
             <tbody></tbody>
@@ -143,36 +143,57 @@ async function loadTimetable() {
         renderTable(data);
     } catch (err) {
         console.error('Failed to load timetable', err);
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="12" class="text-center text-danger">Failed to load timetable data</td>
+            </tr>
+        `;
     }
 }
 
-// Render student meta info dynamically (academicYear & semester from PHP)
+// Helper function to safely get nested properties
+function getProperty(obj, path, defaultValue = 'N/A') {
+    return path.split('.').reduce((o, p) => (o && o[p] !== undefined ? o[p] : defaultValue), obj);
+}
+
+// Render student meta info dynamically
 function renderMeta(firstItem) {
+    // Get the student's group info (first group in the array)
     const group = firstItem.groups?.[0] || {};
-    const campus = group.campus || "N/A";
-    const college = group.college || "N/A";
-    const school = group.school || "N/A";
-    const department = group.department || "N/A";
-    const program = group.program || "N/A";
-    const intake = group.intake || "N/A";
-    const groupName = group.name || "N/A";
+    
+    // Get intake month name if available
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 
+                       'July', 'August', 'September', 'October', 'November', 'December'];
+    const intakeMonth = group.intake?.month ? monthNames[group.intake.month - 1] : '';
+    const intakeYear = group.intake?.year || '';
+    const intakeDisplay = intakeMonth && intakeYear ? `${intakeMonth} ${intakeYear}` : 'N/A';
 
     metaDiv.innerHTML = `
         <div><strong>Academic Year:</strong> ${academicYear}</div>
         <div><strong>Semester:</strong> ${semester}</div>
-        <div><strong>Campus:</strong> ${campus}</div>
-        <div><strong>College:</strong> ${college}</div>
-        <div><strong>School:</strong> ${school}</div>
-        <div><strong>Department:</strong> ${department}</div>
-        <div><strong>Program:</strong> ${program}</div>
-        <div><strong>Intake:</strong> ${intake}</div>
-        <div><strong>Group:</strong> ${groupName}</div>
+        <div><strong>Campus:</strong> ${getProperty(group, 'campus.name')}</div>
+        <div><strong>College:</strong> ${getProperty(group, 'college.name')}</div>
+        <div><strong>School:</strong> ${getProperty(group, 'school.name')}</div>
+        <div><strong>Department:</strong> ${getProperty(group, 'department.name')}</div>
+        <div><strong>Program:</strong> ${getProperty(group, 'program.name')}</div>
+        <div><strong>Intake:</strong> ${intakeDisplay}</div>
+        <div><strong>Group:</strong> ${group.name || 'N/A'}</div>
     `;
 }
 
 // Render timetable table
 function renderTable(data) {
     tableBody.innerHTML = '';
+    
+    if (data.length === 0) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="12" class="text-center">No timetable sessions found for your group</td>
+            </tr>
+        `;
+        return;
+    }
+
     data.forEach(t => {
         const sessionMap = {};
         t.sessions?.forEach(session => {
@@ -185,32 +206,46 @@ function renderTable(data) {
             const sessions = sessionMap[key];
             const day = sessions[0].day;
             const time = `${sessions[0].start} - ${sessions[0].end}`;
-            const groups = t.groups.map(g => g.name).join(', ');
-            const intake = t.groups.map(g => g.intake).filter((v,i,a)=>a.indexOf(v)===i).join(', ');
-            const department = t.groups.map(g => g.department).filter((v,i,a)=>a.indexOf(v)===i).join(', ');
-            const program = t.groups.map(g => g.program).filter((v,i,a)=>a.indexOf(v)===i).join(', ');
+            
+            // Process groups data
+            const groups = t.groups.map(g => ({
+                name: g.name || 'N/A',
+                intake: g.intake ? `${g.intake.year}-${String(g.intake.month).padStart(2, '0')}` : 'N/A',
+                department: g.department?.name || 'N/A',
+                program: g.program?.name || 'N/A'
+            }));
+            
+            const groupNames = groups.map(g => g.name).join(', ');
+            const intakes = [...new Set(groups.map(g => g.intake))].join(', ');
+            const departments = [...new Set(groups.map(g => g.department))].join(', ');
+            const programs = [...new Set(groups.map(g => g.program))].join(', ');
+            
             const lecturers = [
                 t.leader_lecturer?.names,
                 ...t.other_lecturers?.map(l => l.names) || []
             ].filter(Boolean).join(', ');
-            const statusBadge = t.status === 'approved' 
+            
+            const statusBadge = t.status === 'Approved' 
                 ? `<span class="badge bg-success">Approved</span>` 
                 : `<span class="badge bg-warning text-dark">Pending</span>`;
+            
+            const facilityName = t.facility?.name || 'N/A';
+            const siteName = t.facility?.site?.name ? ` (${t.facility.site.name})` : '';
 
             tableBody.innerHTML += `
                 <tr>
                     <td class="text-center">${day}</td>
                     <td class="text-center">${time}</td>
-                    <td>${t.course}</td>
-                    <td>${t.code}</td>
-                    <td class="text-center">${t.credits}</td>
-                    <td>${t.facility}</td>
-                    <td>${groups}</td>
-                    <td>${intake}</td>
-                    <td>${department}</td>
-                    <td>${program}</td>
-                    <td>${lecturers}</td>
-                   
+                    <td>${t.course || 'N/A'}</td>
+                    <td>${t.code || 'N/A'}</td>
+                    <td class="text-center">${t.credits || '0'}</td>
+                    <td>${facilityName}${siteName}</td>
+                    <td>${groupNames}</td>
+                    <td>${intakes}</td>
+                    <td>${departments}</td>
+                    <td>${programs}</td>
+                    <td>${lecturers || 'N/A'}</td>
+                    <td class="text-center">${statusBadge}</td>
                 </tr>
             `;
         });

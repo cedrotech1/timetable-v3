@@ -28,8 +28,8 @@ while ($row = mysqli_fetch_array($ok1)) {
 <header id="header" class="header fixed-top d-flex align-items-center">
 
   <div class="d-flex align-items-center justify-content-between">
-    <a href="index.php" class="logo d-flex align-items-center">
-      <!-- <img src="assets/img/icon1.png" alt="" style='height:1.5cm'> -->
+    <a href="index.php" class="logo d-flex align-items-center" style="text-decoration: none;">
+  <!-- remove link line -->
       <span class="d-none d-lg-block">TIME TABLE</span>
     </a>
     <i class="bi bi-list toggle-sidebar-btn"></i>
